@@ -1,5 +1,4 @@
 # Copyright (c) 2026 Manuel Ochoa
-# Portions copyright (c) 2026 David Kane W6MZT, co-authored by Claude Opus 5.5 (Anthropic)
 # This file is part of CommStat.
 # Licensed under the GNU General Public License v3.0.
 """
