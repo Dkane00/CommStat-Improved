@@ -6155,6 +6155,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
             new_build = None
             download_url = None
+            new_version = ""
 
             # Parse the update content
             for line in lines[1:]:
@@ -6167,9 +6168,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 elif line.lower().startswith('url:'):
                     # Split on the FIRST colon only: the URL itself contains more
                     download_url = line.split(':', 1)[1].strip()
+                elif line.lower().startswith('version:'):
+                    new_version = line.split(':', 1)[1].strip()
 
-            if new_build is None or not download_url:
-                print("Missing build number or URL in program_update")
+            # This fork never downloads or installs updates (it starts without
+            # commstat.py's updater); it only tells the user a new version exists.
+            if new_build is None:
+                print("Missing build number in program_update")
                 return False
 
             # Only ever move forward: ignore an offer that is not newer than this build
@@ -6184,60 +6189,23 @@ class MainWindow(QtWidgets.QMainWindow):
                 print(f"Ignoring program_update build {new_build}: already on build {current_build}")
                 return False
 
-            # Create updates directory if it doesn't exist
-            import os
-            updates_dir = os.path.join(os.path.dirname(__file__), 'updates')
-            os.makedirs(updates_dir, exist_ok=True)
-
-            update_file = os.path.join(updates_dir, 'update.zip')
-
-            # Download the update
-            print(f"Downloading update build {new_build} from {download_url}")
-
+            # Record the offered build, as the original code did after downloading,
+            # so the server stops offering it and the notice shows once per release.
             try:
-                with urllib.request.urlopen(download_url, timeout=30, context=create_verified_ssl_context()) as response:
-                    with open(update_file, 'wb') as f:
-                        f.write(response.read())
+                with db_connect() as conn:
+                    conn.execute("UPDATE controls SET build_number = ? WHERE id = 1", (new_build,))
+                    conn.commit()
+            except sqlite3.Error as e:
+                print(f"Warning: Failed to update build number in database: {e}")
 
-                print(f"Update downloaded successfully to {update_file}")
-
-                # Only a complete, readable zip counts as an update. If it is damaged, drop it
-                # without touching build_number so the server offers the update again.
-                try:
-                    with zipfile.ZipFile(update_file) as zf:
-                        bad_member = zf.testzip()
-                    if bad_member is not None:
-                        raise zipfile.BadZipFile(f"corrupt member {bad_member}")
-                except zipfile.BadZipFile as e:
-                    print(f"Downloaded update is not a valid zip ({e}); discarded, build number unchanged")
-                    os.remove(update_file)
-                    return False
-
-                # Update build_number in database
-                try:
-                    with db_connect() as conn:
-                        conn.execute("UPDATE controls SET build_number = ? WHERE id = 1", (new_build,))
-                        conn.commit()
-                    print(f"Build number updated to {new_build} in database")
-                except sqlite3.Error as e:
-                    print(f"Warning: Failed to update build number in database: {e}")
-                    # Continue anyway - the update file is downloaded
-
-                # Show restart prompt to user
-                QtCore.QMetaObject.invokeMethod(
-                    self, "_show_program_update_notification",
-                    QtCore.Qt.QueuedConnection,
-                    QtCore.Q_ARG(int, new_build)
-                )
-
-                return True
-
-            except Exception as e:
-                print(f"Failed to download update: {e}")
-                # Clean up partial download
-                if os.path.exists(update_file):
-                    os.remove(update_file)
-                return False
+            print(f"New version available: build {new_build} (not downloaded)")
+            QtCore.QMetaObject.invokeMethod(
+                self, "_show_program_update_notification",
+                QtCore.Qt.QueuedConnection,
+                QtCore.Q_ARG(int, new_build),
+                QtCore.Q_ARG(str, new_version)
+            )
+            return True
 
         except Exception as e:
             print(f"Error handling program_update: {e}")
@@ -7126,28 +7094,28 @@ class MainWindow(QtWidgets.QMainWindow):
             if 'alert' not in data_types and 'statrep' not in data_types:
                 self._trigger_show_videos()
 
-    @QtCore.pyqtSlot(int)
-    def _show_program_update_notification(self, new_build: int) -> None:
-        """Show notification prompting user to restart (called from main thread)."""
-        from ui_helpers import confirm, get_foreground_window, restore_foreground_window
-        # This prompt fires unprompted (heartbeat download), so on "No" hand
+    @QtCore.pyqtSlot(int, str)
+    def _show_program_update_notification(self, new_build: int, new_version: str = "") -> None:
+        """Tell the user a new version is available (called from main thread). Nothing is downloaded."""
+        from ui_helpers import make_button, get_foreground_window, restore_foreground_window
+        # This notice fires unprompted (heartbeat), so afterwards hand
         # focus back to whatever the user was working in.
         prev_foreground = get_foreground_window()
-        if confirm(
-            self,
-            "Update Available",
-            f"CommStat build {new_build} has been downloaded.\n\n"
-            f"Please close the application to install the update.\n\n"
-            f"Close CommStat now?",
-            default_yes=True,
-            on_top=True,
-        ):
-            # Close the application gracefully - this triggers closeEvent() which
-            # disconnects TCP connections and saves state
-            # commstat.py will apply the update on next launch
-            self.close()
-        else:
-            QTimer.singleShot(0, lambda: restore_foreground_window(prev_foreground))
+        version_text = f"Version {new_version}" if new_version else f"Build {new_build}"
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("New Version Available")
+        box.setIcon(QtWidgets.QMessageBox.Information)
+        box.setText(f"New version available.\n\n{version_text}")
+        ok_btn = make_button("OK", COLOR_BTN_GREEN)
+        box.addButton(ok_btn, QtWidgets.QMessageBox.AcceptRole)
+        box.setDefaultButton(ok_btn)
+        # Land above any stay-on-top feature windows, like the other unprompted popups.
+        box.setWindowModality(Qt.ApplicationModal)
+        box.setWindowFlag(Qt.WindowStaysOnTopHint)
+        QTimer.singleShot(0, lambda: (box.raise_(), box.activateWindow()))
+        box.exec_()
+        box.deleteLater()
+        QTimer.singleShot(0, lambda: restore_foreground_window(prev_foreground))
 
     def _load_slideshow_images(self) -> None:
         """Load images with priority: my_images > images > 00-default.png."""
