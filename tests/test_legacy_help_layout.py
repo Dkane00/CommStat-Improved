@@ -1,4 +1,4 @@
-"""Pin existing Help chrome/layout to the shipped v6.2 constructor contract."""
+"""Pin existing Help chrome/layout to the 6.3 (pre-Help) constructor contract."""
 import io
 import json
 import os
@@ -10,8 +10,12 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-BASELINE='6d6c2139a09ff85f221cc6d81d625d4fecc37609'
+# 6.3 before the Help merge: Split Mode makes three dialogs taller than in 6.2
+BASELINE='96ef3b755327f18cc725dd2ea319df89bcdff652'
 HELPER=ROOT/'tests/legacy_help_layout_validation.py'
+# Their contact details were rearranged into fewer rows: the size they need may
+# only shrink.
+MAY_SHRINK=('qrz.minimum_hint','qrz-compose.minimum_hint','message-detail.minimum_hint')
 
 
 def differences(baseline,current):
@@ -24,6 +28,13 @@ def differences(baseline,current):
             if original.get(key)!=candidate.get(key):
                 result[f'{case}.{key}']={'production':original.get(key),'candidate':candidate.get(key)}
     return result
+
+
+def drop_allowed_shrinks(delta):
+    """Remove the MAY_SHRINK entries that only got smaller; growth still counts."""
+    for key in MAY_SHRINK:
+        if key in delta and all(n<=o for n,o in zip(delta[key]['candidate'],delta[key]['production'])):
+            del delta[key]
 
 
 class LegacyHelpLayoutTests(unittest.TestCase):
@@ -44,6 +55,7 @@ class LegacyHelpLayoutTests(unittest.TestCase):
                 old=json.loads(baseline.read_text());new=json.loads(candidate.read_text())
                 self.assertEqual(len(old['cases']),14)
                 delta=differences(old,new)
+                drop_allowed_shrinks(delta)
                 (out/f'{theme}-differences.json').write_text(json.dumps(delta,indent=2))
                 self.assertEqual(delta,{},json.dumps(delta,indent=2))
                 self.assertEqual(new['guards'],[])

@@ -56,7 +56,7 @@ def settings_forms(application_root=None):
                           'get_qrz_settings': ('synthetic', 'not-a-real-password', False),
                           'get_all_watchlists_details': [], 'get_watchlist_member_counts': {},
                           'get_watchlist_active_member_counts': {}, 'get_watchlist_members': [],
-                          'qrz_type_exists': False, 'get_all_videos': [], 'get_table_stats': (0, None)}
+                          'preset_installed': False, 'get_all_videos': [], 'get_table_stats': (0, None)}
                 def get(*args, **kwargs):
                     if self.blocked or name not in values: return forbidden()
                     return values[name]
@@ -66,6 +66,9 @@ def settings_forms(application_root=None):
             def get_news_keywords(self):
                 if self.blocked: return forbidden()
                 return ['synthetic alert']
+            def get_news_keywords_enabled(self):
+                if self.blocked: return forbidden()
+                return True
             def get_sound_file(self, event):
                 if self.blocked: return forbidden()
                 return 'synthetic.wav'
